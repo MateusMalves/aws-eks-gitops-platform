@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  # CI publishes immutable tags to ECR; the GitOps image updater bumps
+  # newTag. Account ID is a placeholder until a real apply exists.
+  - name: eks-gitops-platform/api
+    newName: 000000000000.dkr.ecr.sa-east-1.amazonaws.com/eks-gitops-platform/api
+    newTag: "0.1.0"
+patches:
+  - target:
+      kind: ServiceAccount
+      name: api
+    patch: |-
+      - op: replace
+        path: /metadata/annotations/eks.amazonaws.com~1role-arn
+        value: arn:aws:iam::000000000000:role/eks-gitops-app

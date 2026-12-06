@@ -1,0 +1,40 @@
+# Default-deny for the app pods, then explicit allowances:
+# ingress only from the ALB (modeled as the kube-system namespace here;
+# tighten to the ALB security group via the CNI in production),
+# egress only to DNS, RDS PostgreSQL and ElastiCache Redis inside the VPC.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api
+  namespace: app
+spec:
+  podSelector:
+    matchLabels:
+      app: api
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/16
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
