@@ -5,6 +5,13 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 FROM python:3.12-slim
+# Pick up Debian security updates for the OpenSSL/zstd packages shipped in
+# the base image (Trivy HIGH findings) without a full dist-upgrade; the apt
+# lists are removed in the same layer to keep the image small.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      libssl3t64 openssl openssl-provider-legacy libzstd1 \
+ && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home app
 WORKDIR /srv
 COPY --from=builder /install /usr/local

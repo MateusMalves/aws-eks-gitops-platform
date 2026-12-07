@@ -48,7 +48,7 @@ flowchart TB
 | Platform add-ons | Pinned Helm values for ALB controller 3.7.1, Argo CD 10.20.4, External Secrets 2.15.0 (`platform/`) | Version pins read from upstream indexes; values YAML parses | Installing them (needs a cluster + IRSA roles) |
 | GitOps | Argo CD `Application` with prune/selfHeal, rollback runbook | YAML structure + compatibility checks | Installing Argo CD, image updater |
 | Secrets | Placeholder Secret shape, IRSA role scoped to SSM, credential lifecycle doc | Test asserts no real-looking secret values committed | External Secrets Operator syncing from Secrets Manager |
-| CI | SHA-pinned actions; lint, format, tests, manifest validation, compatibility, terraform fmt/validate, pip-audit, gitleaks, Checkov, Docker build + Trivy image scan | Same commands locally except Docker/Trivy/gitleaks (CI-only here) | — |
+| CI | SHA-pinned actions; lint, format, tests, manifest validation, compatibility, terraform fmt/validate, pip-audit, gitleaks, Checkov (pip-pinned `checkov==3.4.14`, same as local: `checkov -d terraform --framework terraform --quiet --compact`), Docker build + Trivy image scan (pinned checksum-verified binary) | Same commands locally except Docker/Trivy/gitleaks (CI-only here) | — |
 | Image publishing | Guarded manual workflow: OIDC -> ECR, scan, immutable tag, overlay bump | YAML structure; guard prevents accidental runs | First real publish (needs AWS role + repo variables) |
 
 More detail: [architecture diagrams](docs/architecture-diagrams.md),
