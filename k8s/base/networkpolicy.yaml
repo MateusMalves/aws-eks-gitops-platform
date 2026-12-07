@@ -1,7 +1,20 @@
-# Default-deny for the app pods, then explicit allowances:
-# ingress only from the ALB (modeled as the kube-system namespace here;
-# tighten to the ALB security group via the CNI in production),
-# egress only to DNS, RDS PostgreSQL and ElastiCache Redis inside the VPC.
+# Default-deny for the app pods, then explicit allowances.
+#
+# Ingress model (the honest one): with target-type: ip the ALB is NOT a
+# pod and has no namespace. Its ENIs live in the VPC public subnets and
+# it forwards directly to pod IPs, health checks included. So ingress
+# is allowed from the public-subnet CIDRs only -- 10.0.0.0/24 and
+# 10.0.1.0/24, i.e. cidrsubnet(10.0.0.0/16, 8, 0|1) in the VPC module,
+# which contain only the ALB and the NAT gateway. This is NOT open to
+# the VPC, let alone 0.0.0.0/0. If AZs/subnets change in Terraform,
+# these CIDRs must change with them (check_compatibility.py enforces
+# the current pair against the VPC defaults).
+#
+# Residual limitation: NetworkPolicy cannot distinguish "the ALB" from
+# anything else with an IP in those subnets, and enforcement depends on
+# the CNI (Amazon VPC CNI network policy support must be enabled).
+# The identity-based end state is Security Groups for Pods; see
+# docs/networkpolicy.md and platform/security-groups-for-pods/.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -14,13 +27,16 @@ spec:
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
+        - ipBlock:
+            cidr: 10.0.0.0/24 # public subnet AZ-a: ALB ENIs
+        - ipBlock:
+            cidr: 10.0.1.0/24 # public subnet AZ-c: ALB ENIs
       ports:
         - protocol: TCP
           port: 8000
   egress:
+    # DNS: CoreDNS really does run in kube-system, so this selector is
+    # an accurate model (unlike the old ALB-as-kube-system ingress).
     - to:
         - namespaceSelector:
             matchLabels:
@@ -30,6 +46,11 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+    # RDS/ElastiCache endpoints are DNS names with failover IPs and
+    # NetworkPolicy cannot select by DNS or security group, so egress
+    # is the VPC CIDR on exactly those two ports. The binding
+    # restriction is server-side: RDS/Redis security groups accept
+    # traffic only from the EKS cluster security group (Terraform).
     - to:
         - ipBlock:
             cidr: 10.0.0.0/16

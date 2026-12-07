@@ -53,6 +53,26 @@ def validate(documents: list[dict]) -> list[str]:
     if security.get("readOnlyRootFilesystem") is not True:
         errors.append("readOnlyRootFilesystem must be true")
 
+    # Migrations run once in a PreSync Job, never in API replicas.
+    env = {e["name"]: e.get("value") for e in container.get("env", [])}
+    if env.get("RUN_MIGRATIONS") != "0":
+        errors.append("Deployment must set RUN_MIGRATIONS=0 (Job migrates)")
+    secret_refs = [e["secretRef"] for e in container.get("envFrom", []) if "secretRef" in e]
+    if not secret_refs or secret_refs[0].get("optional") is not False:
+        errors.append("api-secrets secretRef must be explicitly non-optional")
+    try:
+        job = find(documents, "Job", "api-migrate")
+        job_container = job["spec"]["template"]["spec"]["containers"][0]
+        if job_container.get("command") != ["alembic", "upgrade", "head"]:
+            errors.append("migration Job must run only alembic upgrade head")
+        annotations = job["metadata"].get("annotations", {})
+        if annotations.get("argocd.argoproj.io/hook") != "PreSync":
+            errors.append("migration Job must be an Argo CD PreSync hook")
+        if job_container["image"] != container["image"]:
+            errors.append("migration Job image must match Deployment image")
+    except AssertionError as exc:
+        errors.append(str(exc))
+
     for kind in (
         "Service",
         "Ingress",

@@ -64,3 +64,15 @@ variable "public_access_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+variable "external_secrets_namespace" {
+  description = "Namespace of the External Secrets Operator service account"
+  type        = string
+  default     = "external-secrets"
+}
+
+variable "external_secrets_service_account" {
+  description = "External Secrets Operator service account bound to its IRSA role"
+  type        = string
+  default     = "external-secrets"
+}

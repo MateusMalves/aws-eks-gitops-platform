@@ -18,3 +18,8 @@ output "app_role_arn" {
 output "oidc_issuer" {
   value = aws_eks_cluster.this.identity[0].oidc[0].issuer
 }
+
+output "external_secrets_role_arn" {
+  description = "Annotate the External Secrets Operator ServiceAccount with this ARN"
+  value       = aws_iam_role.external_secrets.arn
+}

@@ -42,11 +42,19 @@ spec:
           ports:
             - name: http
               containerPort: 8000
+          env:
+            # Replicas never migrate; the PreSync migration Job does.
+            - name: RUN_MIGRATIONS
+              value: "0"
           envFrom:
             - configMapRef:
                 name: api-config
             - secretRef:
                 name: api-secrets
+                # Non-optional on purpose: pods must fail visibly until
+                # External Secrets has synced api-secrets, not start
+                # with missing credentials.
+                optional: false
           resources:
             requests:
               cpu: 100m

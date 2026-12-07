@@ -1,0 +1,20 @@
+# EXAMPLE ONLY -- not applied, not in any kustomization, requires the
+# Amazon VPC CNI Security Groups for Pods feature enabled on the cluster
+# (ENABLE_POD_ENI) plus branch-ENI-capable instance types.
+#
+# End-state alternative to the CIDR-based NetworkPolicy ingress: give
+# the api pods their own security group, then in Terraform allow
+# RDS/Redis ingress FROM that group and ALB egress TO that group.
+# Rules become identity-based instead of subnet-based.
+apiVersion: vpcresources.k8s.aws/v1beta1
+kind: SecurityGroupPolicy
+metadata:
+  name: api
+  namespace: app
+spec:
+  podSelector:
+    matchLabels:
+      app: api
+  securityGroups:
+    groupIds:
+      - sg-00000000000000000 # placeholder: Terraform-created app pod SG

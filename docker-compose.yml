@@ -9,6 +9,8 @@ services:
       DATABASE_URL: postgresql+psycopg://app:app@db:5432/app
       REDIS_URL: redis://cache:6379/0
       ENVIRONMENT: local
+      # Single local instance: safe to migrate in the entrypoint.
+      RUN_MIGRATIONS: "1"
     depends_on:
       db:
         condition: service_healthy

@@ -167,3 +167,53 @@ resource "aws_iam_role_policy" "app" {
   role   = aws_iam_role.app.id
   policy = data.aws_iam_policy_document.app.json
 }
+
+# --- IRSA: External Secrets Operator, scoped to this app's secret only --
+# The operator syncs Secrets Manager "eks-gitops/api" into the
+# api-secrets Kubernetes Secret (platform/external-secrets/). Its role
+# can read that one secret (Secrets Manager appends a random suffix to
+# the ARN, hence the trailing -*) and nothing else in the account.
+
+data "aws_iam_policy_document" "external_secrets_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.this.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${replace(aws_eks_cluster.this.identity[0].oidc[0].issuer, "https://", "")}:sub"
+      values   = ["system:serviceaccount:${var.external_secrets_namespace}:${var.external_secrets_service_account}"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${replace(aws_eks_cluster.this.identity[0].oidc[0].issuer, "https://", "")}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "external_secrets" {
+  name               = "${var.cluster_name}-external-secrets"
+  assume_role_policy = data.aws_iam_policy_document.external_secrets_assume.json
+}
+
+data "aws_iam_policy_document" "external_secrets" {
+  statement {
+    sid = "ReadOwnAppSecretOnly"
+    actions = [
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:DescribeSecret",
+    ]
+    resources = [
+      "arn:aws:secretsmanager:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:secret:${var.cluster_name}/api-*"
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "external_secrets" {
+  name   = "${var.cluster_name}-external-secrets"
+  role   = aws_iam_role.external_secrets.id
+  policy = data.aws_iam_policy_document.external_secrets.json
+}

@@ -38,7 +38,8 @@ kubectl -n app describe hpa api   # metrics source, current vs target
 kubectl top pods -n app           # metrics-server healthy?
 ```
 
-Check metrics-server is installed, resource requests are set (they are:
+Check metrics-server is installed (pinned component:
+`platform/metrics-server/`, chart 3.14.0; prefer the EKS add-on), resource requests are set (they are:
 100m CPU), and the load actually exceeds 70% of request. Scale-down is
 deliberately slow (120s stabilization).
 

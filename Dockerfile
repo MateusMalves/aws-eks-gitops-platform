@@ -18,11 +18,12 @@ COPY --from=builder /install /usr/local
 COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./alembic.ini
+COPY docker/entrypoint.sh ./entrypoint.sh
 USER 10001
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
-# Migrations run as a controlled step before serving; in Kubernetes this
-# is typically an init container / Job so replicas do not race. The demo
-# keeps it in the entrypoint for local Compose simplicity.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# Replicas never migrate by default (RUN_MIGRATIONS unset/0): in
+# Kubernetes the PreSync migration Job runs `alembic upgrade head` once.
+# Local Compose sets RUN_MIGRATIONS=1 for its single API instance.
+ENTRYPOINT ["./entrypoint.sh"]

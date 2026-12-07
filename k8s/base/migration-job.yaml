@@ -1,0 +1,59 @@
+# One-shot schema migration, run once per release BEFORE the API
+# Deployment is synced. Argo CD PreSync hook: the sync does not proceed
+# to the Deployment until this Job completes successfully, and
+# BeforeHookCreation deletes the previous Job (Job specs are immutable,
+# so a new image tag needs a fresh Job). Without Argo CD, apply and
+# wait manually: kubectl apply -f migration-job.yaml &&
+# kubectl wait --for=condition=complete job/api-migrate -n app
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: api-migrate
+  namespace: app
+  labels:
+    app: api
+    app.kubernetes.io/component: migration
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: api
+        app.kubernetes.io/component: migration
+    spec:
+      serviceAccountName: api
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          # Same image as the Deployment; the prod overlay image
+          # transform rewrites both, so schema and code ship together.
+          image: eks-gitops-platform/api:latest
+          imagePullPolicy: IfNotPresent
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: api-config
+            - secretRef:
+                name: api-secrets
+                optional: false
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

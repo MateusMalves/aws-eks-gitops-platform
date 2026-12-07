@@ -11,6 +11,7 @@ Catches silent drift between the three places that must agree:
 
 from __future__ import annotations
 
+import ipaddress
 import pathlib
 import re
 import sys
@@ -91,6 +92,40 @@ def check() -> list[str]:
         or not ci_version.group(1).startswith(k8s_version.group(1))
     ):
         errors.append("CI KUBERNETES_VERSION does not match Terraform kubernetes_version")
+
+    # NetworkPolicy ALB ingress CIDRs must equal the VPC module's public
+    # subnets: cidrsubnet(vpc_cidr, 8, i) for each AZ. The ALB lives in
+    # those subnets; drifting CIDRs would silently block or widen it.
+    vpc_vars = _read("terraform/modules/vpc/variables.tf")
+    vpc_cidr = re.search(r'variable "cidr_block" \{[^}]*default\s*=\s*"([^"]+)"', vpc_vars, re.S)
+    az_count = len(
+        re.search(
+            r'variable "availability_zones" \{[^}]*default\s*=\s*\[([^\]]+)\]',
+            _read("terraform/envs/prod/variables.tf"),
+            re.S,
+        )
+        .group(1)
+        .split(",")
+    )
+    network = ipaddress.ip_network(vpc_cidr.group(1))
+    expected = {
+        str(list(network.subnets(new_prefix=network.prefixlen + 8))[i]) for i in range(az_count)
+    }
+    policy = _yaml("k8s/base/networkpolicy.yaml")
+    actual = {
+        peer["ipBlock"]["cidr"]
+        for rule in policy["spec"]["ingress"]
+        for peer in rule["from"]
+        if "ipBlock" in peer
+    }
+    if actual != expected:
+        errors.append(
+            f"NetworkPolicy ingress CIDRs {sorted(actual)} != VPC public subnets {sorted(expected)}"
+        )
+    if any(
+        "namespaceSelector" in peer for rule in policy["spec"]["ingress"] for peer in rule["from"]
+    ):
+        errors.append("ALB ingress must not be modeled as a namespaceSelector")
 
     return errors
 
