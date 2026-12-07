@@ -38,13 +38,19 @@ jobs:
         uses: aws-actions/amazon-ecr-login@062b18b96a7aff071d4dc91bc00c4c1a7945b076 # v2.0.1
       - name: Build image
         run: docker build -t "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}" .
+      # Pinned Trivy binary (checksum from the official release checksums
+      # file), NOT trivy-action: v0.28.0's action fails setup because its
+      # aquasecurity/setup-trivy@v0.2.1 dependency no longer resolves.
+      - name: Install pinned Trivy (checksum-verified)
+        env:
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          curl -fsSL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -
+          tar xzf trivy.tar.gz trivy
       - name: Scan image (fail on HIGH/CRITICAL fixable)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
-        with:
-          image-ref: "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}"
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
+        run: ./trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}"
       - name: Push immutable tag
         run: docker push "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}"
       - name: Bump GitOps overlay tag
