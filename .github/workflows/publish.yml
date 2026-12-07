@@ -9,6 +9,11 @@ name: Publish image (manual, guarded)
 # Authentication is GitHub OIDC -> IAM role (no long-lived AWS keys). The
 # role needs ecr:GetAuthorizationToken plus push permissions scoped to the
 # single repository, and a trust policy restricted to this repo + branch.
+#
+# Script-injection hygiene: user input (inputs.tag) and repository
+# variables are NEVER interpolated into run: scripts. They enter steps
+# only through env:, and the tag/repository are validated against
+# restrictive regexes before Docker or Python sees them.
 
 on:
   workflow_dispatch:
@@ -26,8 +31,32 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     if: vars.AWS_ROLE_ARN != '' && vars.AWS_REGION != '' && vars.ECR_REPOSITORY != ''
+    env:
+      IMAGE_TAG: ${{ inputs.tag }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Validate before anything executes the values. Docker tag rules:
+      # [\w][\w.-]{0,127}; we additionally require a leading alphanumeric
+      # and forbid ".." so the value is safe in shell, YAML and git alike.
+      # ECR repository must be a plain registry/repository path.
+      - name: Validate tag and repository
+        run: |
+          if ! printf '%s' "$IMAGE_TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'; then
+            echo "Invalid image tag format" >&2
+            exit 1
+          fi
+          case "$IMAGE_TAG" in
+            *..*|*.-*|*-.*)
+              echo "Invalid image tag format" >&2
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "$ECR_REPOSITORY" | grep -Eq '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9][a-z0-9._/-]*$'; then
+            echo "Invalid ECR repository format" >&2
+            exit 1
+          fi
+          echo "IMAGE_REF=${ECR_REPOSITORY}:${IMAGE_TAG}" >> "$GITHUB_ENV"
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         with:
@@ -37,7 +66,7 @@ jobs:
         id: ecr
         uses: aws-actions/amazon-ecr-login@062b18b96a7aff071d4dc91bc00c4c1a7945b076 # v2.0.1
       - name: Build image
-        run: docker build -t "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}" .
+        run: docker build -t "$IMAGE_REF" .
       # Pinned Trivy binary (checksum from the official release checksums
       # file), NOT trivy-action: v0.28.0's action fails setup because its
       # aquasecurity/setup-trivy@v0.2.1 dependency no longer resolves.
@@ -50,20 +79,23 @@ jobs:
           echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -
           tar xzf trivy.tar.gz trivy
       - name: Scan image (fail on HIGH/CRITICAL fixable)
-        run: ./trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}"
+        run: ./trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE_REF"
       - name: Push immutable tag
-        run: docker push "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}"
+        run: docker push "$IMAGE_REF"
       - name: Bump GitOps overlay tag
         run: |
           python3 - <<'EOF'
-          import pathlib, re
+          import os, pathlib, re
+          tag = os.environ["IMAGE_TAG"]
           path = pathlib.Path("k8s/overlays/prod/kustomization.yaml")
           text = path.read_text()
-          text = re.sub(r'newTag: "[^"]+"', 'newTag: "${{ inputs.tag }}"', text)
+          text, count = re.subn(r'newTag: "[^"]+"', f'newTag: "{tag}"', text)
+          if count != 1:
+              raise SystemExit("expected exactly one newTag in overlay")
           path.write_text(text)
           EOF
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add k8s/overlays/prod/kustomization.yaml
-          git commit -m "chore(gitops): deploy image tag ${{ inputs.tag }}"
+          git commit -m "chore(gitops): deploy image tag $IMAGE_TAG"
           git push
