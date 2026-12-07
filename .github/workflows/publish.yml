@@ -1,0 +1,63 @@
+name: Publish image (manual, guarded)
+
+# Image publication pipeline: build -> scan -> push immutable tag to ECR ->
+# bump the GitOps overlay. It is MANUAL ONLY and doubly guarded: it runs
+# only when dispatched by hand AND the repository variables below are set.
+# Without AWS_ROLE_ARN / AWS_REGION / ECR_REPOSITORY configured it exits
+# immediately, so it can never fire accidentally or spend money.
+#
+# Authentication is GitHub OIDC -> IAM role (no long-lived AWS keys). The
+# role needs ecr:GetAuthorizationToken plus push permissions scoped to the
+# single repository, and a trust policy restricted to this repo + branch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Immutable image tag (e.g. 0.2.0 or a git SHA)"
+        required: true
+        type: string
+
+permissions:
+  contents: write # to commit the overlay tag bump
+  id-token: write # OIDC federation to AWS
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: vars.AWS_ROLE_ARN != '' && vars.AWS_REGION != '' && vars.ECR_REPOSITORY != ''
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Login to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@062b18b96a7aff071d4dc91bc00c4c1a7945b076 # v2.0.1
+      - name: Build image
+        run: docker build -t "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}" .
+      - name: Scan image (fail on HIGH/CRITICAL fixable)
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        with:
+          image-ref: "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}"
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Push immutable tag
+        run: docker push "${{ vars.ECR_REPOSITORY }}:${{ inputs.tag }}"
+      - name: Bump GitOps overlay tag
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re
+          path = pathlib.Path("k8s/overlays/prod/kustomization.yaml")
+          text = path.read_text()
+          text = re.sub(r'newTag: "[^"]+"', 'newTag: "${{ inputs.tag }}"', text)
+          path.write_text(text)
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add k8s/overlays/prod/kustomization.yaml
+          git commit -m "chore(gitops): deploy image tag ${{ inputs.tag }}"
+          git push
