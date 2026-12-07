@@ -5,6 +5,9 @@ metadata:
   namespace: app
   labels:
     app: api
+  annotations:
+    # Wave 10: only after the wave-5 migration Job completes.
+    argocd.argoproj.io/sync-wave: "10"
 spec:
   replicas: 2
   strategy:
@@ -43,7 +46,7 @@ spec:
             - name: http
               containerPort: 8000
           env:
-            # Replicas never migrate; the PreSync migration Job does.
+            # Replicas never migrate; the wave-5 migration Job does.
             - name: RUN_MIGRATIONS
               value: "0"
           envFrom:

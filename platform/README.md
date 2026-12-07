@@ -53,7 +53,12 @@ read only this app's secret (`eks-gitops/api-*` in Secrets Manager);
 its `ClusterSecretStore`/`ExternalSecret` definitions live beside the
 values and are applied only after the operator exists. Until then the
 credential flow does not exist and the Deployment's non-optional
-`api-secrets` reference fails pods visibly, by design.
+`api-secrets` reference fails pods visibly, by design. The store and
+ExternalSecret carry sync-wave 0 (after namespace/SA/ConfigMap at
+-10/-5, before the migration Job at 5, Deployment at 10) for when
+they are applied via Argo CD; a wave orders applying the
+ExternalSecret, it does not wait for ESO's asynchronous Secret sync,
+so a first install may need one sync retry.
 
 `security-groups-for-pods/` holds an example `SecurityGroupPolicy`
 (the identity-based end state for NetworkPolicy ingress, see

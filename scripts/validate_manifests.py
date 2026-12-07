@@ -15,6 +15,13 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MANIFEST_DIRS = [ROOT / "k8s", ROOT / "gitops"]
+# External Secrets definitions live in platform/ (prepared, need ESO
+# CRDs), but their sync-wave ordering vs the migration Job is part of
+# the deployment contract, so validate them too.
+EXTRA_MANIFESTS = [
+    ROOT / "platform/external-secrets/cluster-secret-store.yaml",
+    ROOT / "platform/external-secrets/external-secret.yaml",
+]
 
 
 def load_documents() -> list[dict]:
@@ -25,6 +32,11 @@ def load_documents() -> list[dict]:
                 if doc:
                     doc["_path"] = str(path.relative_to(ROOT))
                     documents.append(doc)
+    for path in EXTRA_MANIFESTS:
+        for doc in yaml.safe_load_all(path.read_text()):
+            if doc:
+                doc["_path"] = str(path.relative_to(ROOT))
+                documents.append(doc)
     return documents
 
 
@@ -53,7 +65,7 @@ def validate(documents: list[dict]) -> list[str]:
     if security.get("readOnlyRootFilesystem") is not True:
         errors.append("readOnlyRootFilesystem must be true")
 
-    # Migrations run once in a PreSync Job, never in API replicas.
+    # Migrations run once in a Sync-phase Job, never in API replicas.
     env = {e["name"]: e.get("value") for e in container.get("env", [])}
     if env.get("RUN_MIGRATIONS") != "0":
         errors.append("Deployment must set RUN_MIGRATIONS=0 (Job migrates)")
@@ -66,8 +78,11 @@ def validate(documents: list[dict]) -> list[str]:
         if job_container.get("command") != ["alembic", "upgrade", "head"]:
             errors.append("migration Job must run only alembic upgrade head")
         annotations = job["metadata"].get("annotations", {})
-        if annotations.get("argocd.argoproj.io/hook") != "PreSync":
-            errors.append("migration Job must be an Argo CD PreSync hook")
+        if annotations.get("argocd.argoproj.io/hook") != "Sync":
+            errors.append(
+                "migration Job must be an Argo CD Sync hook (PreSync runs "
+                "before its Namespace/SA/ConfigMap/Secret dependencies exist)"
+            )
         if job_container["image"] != container["image"]:
             errors.append("migration Job image must match Deployment image")
     except AssertionError as exc:
@@ -85,6 +100,50 @@ def validate(documents: list[dict]) -> list[str]:
             find(documents, kind, "api")
         except AssertionError as exc:
             errors.append(str(exc))
+
+    # Argo CD sync-wave ordering: dependencies < External Secrets <
+    # migration Job < Deployment. No PreSync anywhere: PreSync hooks
+    # run before the normal sync phase that creates their deps.
+    def wave(kind: str, name: str) -> int | None:
+        try:
+            doc = find(documents, kind, name)
+        except AssertionError as exc:
+            errors.append(str(exc))
+            return None
+        raw = doc["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave")
+        if raw is None:
+            errors.append(f"{kind}/{name} missing argocd sync-wave annotation")
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            errors.append(f"{kind}/{name} sync-wave {raw!r} is not an integer")
+            return None
+
+    waves = {
+        "namespace": wave("Namespace", "app"),
+        "serviceaccount": wave("ServiceAccount", "api"),
+        "configmap": wave("ConfigMap", "api-config"),
+        "secretstore": wave("ClusterSecretStore", "aws-secrets-manager"),
+        "externalsecret": wave("ExternalSecret", "api-secrets"),
+        "migration": wave("Job", "api-migrate"),
+        "deployment": wave("Deployment", "api"),
+    }
+    if all(v is not None for v in waves.values()):
+        deps = [waves["namespace"], waves["serviceaccount"], waves["configmap"]]
+        if not max(deps) < waves["secretstore"] == waves["externalsecret"]:
+            errors.append("External Secrets wave must follow namespace/SA/ConfigMap")
+        if not waves["externalsecret"] < waves["migration"]:
+            errors.append("migration Job wave must follow External Secrets wave")
+        if not waves["migration"] < waves["deployment"]:
+            errors.append("Deployment wave must follow migration Job wave")
+    for doc in documents:
+        hook = doc.get("metadata", {}).get("annotations", {}).get("argocd.argoproj.io/hook")
+        if hook == "PreSync":
+            errors.append(
+                f"{doc.get('kind')}/{doc['metadata'].get('name')} uses PreSync; "
+                "dependencies are created in the Sync phase"
+            )
 
     for doc in documents:
         if doc.get("kind") == "Secret":

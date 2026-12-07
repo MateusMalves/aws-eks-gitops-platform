@@ -7,6 +7,7 @@ metadata:
   name: api
   namespace: app
   annotations:
+    argocd.argoproj.io/sync-wave: "15"
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/healthcheck-path: /healthz

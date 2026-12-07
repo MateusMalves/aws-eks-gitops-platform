@@ -3,6 +3,8 @@ kind: PodDisruptionBudget
 metadata:
   name: api
   namespace: app
+  annotations:
+    argocd.argoproj.io/sync-wave: "15"
 spec:
   minAvailable: 1
   selector:

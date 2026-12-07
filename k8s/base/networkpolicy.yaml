@@ -20,6 +20,9 @@ kind: NetworkPolicy
 metadata:
   name: api
   namespace: app
+  annotations:
+    # Before any pod exists, so pods are never briefly unprotected.
+    argocd.argoproj.io/sync-wave: "-5"
 spec:
   podSelector:
     matchLabels:

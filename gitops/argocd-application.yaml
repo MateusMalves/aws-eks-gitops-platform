@@ -20,4 +20,9 @@ spec:
       prune: true
       selfHeal: true
     syncOptions:
+      # Bootstrap only: creates namespace app if absent so wave -10
+      # (the Namespace manifest, which owns its labels) can apply.
+      # Ordering inside the sync is by sync-wave annotations:
+      # deps -10/-5, External Secrets 0 (platform/, separate apply),
+      # migration Job 5, Deployment 10, Ingress/HPA/PDB 15.
       - CreateNamespace=true

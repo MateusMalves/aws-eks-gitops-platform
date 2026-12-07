@@ -5,6 +5,8 @@ metadata:
   namespace: app
   labels:
     app: api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
 spec:
   type: ClusterIP
   selector:

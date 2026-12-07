@@ -60,5 +60,10 @@ argocd app diff api-prod   # if the CLI is available
 
 Common causes: invalid manifests (CI kubeconform should have caught it),
 image tag that does not exist in ECR, RBAC/namespace permissions, or a
-manual cluster edit fighting selfHeal. Fix in Git, never by editing the
+manual cluster edit fighting selfHeal, or a wave stuck unhealthy
+(e.g. migration Job wave 5 failing because `api-secrets` has not
+synced yet on first install — External Secrets wave 0 only orders
+applying the ExternalSecret; ESO syncs the Secret asynchronously,
+so check `kubectl -n app get externalsecret,secret api-secrets`
+and retry the sync once it exists). Fix in Git, never by editing the
 cluster; use `argocd app sync api-prod` only to retry after the fix.

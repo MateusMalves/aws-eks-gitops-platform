@@ -1,8 +1,24 @@
-# One-shot schema migration, run once per release BEFORE the API
-# Deployment is synced. Argo CD PreSync hook: the sync does not proceed
-# to the Deployment until this Job completes successfully, and
-# BeforeHookCreation deletes the previous Job (Job specs are immutable,
-# so a new image tag needs a fresh Job). Without Argo CD, apply and
+# One-shot schema migration, run once per release after its
+# dependencies exist and before the API Deployment syncs.
+#
+# Ordering (Argo CD sync waves, all in the Sync phase -- NOT PreSync:
+# a PreSync hook runs before the normal sync, so the Namespace,
+# ServiceAccount, ConfigMap and Secret it needs might not exist yet
+# on first install, deadlocking the deployment):
+#   wave -10  Namespace app
+#   wave  -5  ServiceAccount api, ConfigMap api-config,
+#             Service, NetworkPolicy
+#   wave   0  ClusterSecretStore + ExternalSecret (platform/,
+#             prepared separately; ESO syncs api-secrets async)
+#   wave   5  this migration Job (Sync hook)
+#   wave  10  Deployment api
+#   wave  15  Ingress, HPA, PDB
+# Argo CD applies waves in order and waits for each wave's resources
+# to become healthy before the next; a completed Job is healthy, so
+# the Deployment wave only starts after migrations succeed.
+# BeforeHookCreation deletes the previous Job (Job specs are
+# immutable, so a new image tag needs a fresh Job) and HookSucceeded
+# cleans up after success. Without Argo CD, apply in wave order and
 # wait manually: kubectl apply -f migration-job.yaml &&
 # kubectl wait --for=condition=complete job/api-migrate -n app
 apiVersion: batch/v1
@@ -14,7 +30,8 @@ metadata:
     app: api
     app.kubernetes.io/component: migration
   annotations:
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "5"
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
 spec:
   backoffLimit: 1
