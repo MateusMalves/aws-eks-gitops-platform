@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.5"
+  required_version = ">= 1.9, < 2.0"
 
   required_providers {
     aws = {
@@ -9,16 +9,8 @@ terraform {
   }
 
   # Remote state is intentionally NOT configured: this repository never
-  # applies anything. Before a real apply, add an S3 backend with DynamoDB
-  # locking, e.g.:
-  #
-  # backend "s3" {
-  #   bucket         = "<state-bucket>"
-  #   key            = "eks-gitops-platform/prod/terraform.tfstate"
-  #   region         = "sa-east-1"
-  #   dynamodb_table = "<lock-table>"
-  #   encrypt        = true
-  # }
+  # applies anything. The prepared S3 + DynamoDB-lock backend lives in
+  # backend.tf.example; see docs/terraform-state-and-credentials.md.
 }
 
 provider "aws" {

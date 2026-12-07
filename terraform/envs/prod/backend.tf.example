@@ -1,0 +1,27 @@
+# Remote state backend — PREPARED, NOT ACTIVATED.
+#
+# Nothing in this repository is applied, so no backend is configured and
+# `terraform init -backend=false` + `terraform validate` work with no AWS
+# account. Before a real apply:
+#
+#   1. Create the state bucket and lock table out-of-band (bootstrap stack
+#      or console): S3 bucket with versioning, default encryption
+#      (SSE-KMS), Block Public Access, and a bucket policy that only allows
+#      the Terraform execution role; DynamoDB table with partition key
+#      LockID (String) for state locking. (Terraform >= 1.10 also supports
+#      S3 native lockfiles via use_lockfile = true, removing DynamoDB.)
+#   2. Copy this file to backend.tf, fill in real names, and run
+#      `terraform init -migrate-state`.
+#   3. Restrict who can read the state: it contains secrets in plaintext
+#      (see docs/terraform-state-and-credentials.md).
+#
+# terraform {
+#   backend "s3" {
+#     bucket         = "<account>-eks-gitops-tfstate"
+#     key            = "eks-gitops-platform/prod/terraform.tfstate"
+#     region         = "sa-east-1"
+#     dynamodb_table = "eks-gitops-tflock"
+#     encrypt        = true
+#     kms_key_id     = "<kms-key-arn>"
+#   }
+# }

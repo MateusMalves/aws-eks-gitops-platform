@@ -20,17 +20,36 @@ resource "aws_security_group" "this" {
     security_groups = var.allowed_security_group_ids
   }
 
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
+  # No egress rules: security groups are stateful, replies to inbound
+  # connections are allowed without an open egress rule.
 
   tags = { Name = "${var.name}-rds" }
 }
 
+resource "aws_db_parameter_group" "this" {
+  name   = "${var.name}-postgres16"
+  family = "postgres16"
+
+  parameter {
+    name  = "log_min_duration_statement"
+    value = "1000" # log queries slower than 1s
+  }
+  parameter {
+    name  = "log_statement"
+    value = "ddl"
+  }
+  parameter {
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot"
+  }
+  tags = { Name = "${var.name}-postgres16" }
+}
+
 resource "aws_db_instance" "this" {
+  #checkov:skip=CKV_AWS_157:Multi-AZ is a documented cost trade-off (var.multi_az, default off for demo)
+  #checkov:skip=CKV_AWS_118:Enhanced monitoring needs a monitoring role + cost; documented trade-off
+  #checkov:skip=CKV_AWS_353:Performance Insights not supported on db.t4g.micro demo class
   identifier     = "${var.name}-postgres"
   engine         = "postgres"
   engine_version = "16"
@@ -48,6 +67,12 @@ resource "aws_db_instance" "this" {
   vpc_security_group_ids = [aws_security_group.this.id]
   publicly_accessible    = false
   multi_az               = var.multi_az
+
+  parameter_group_name                = aws_db_parameter_group.this.name
+  auto_minor_version_upgrade          = true
+  iam_database_authentication_enabled = true
+  copy_tags_to_snapshot               = true
+  enabled_cloudwatch_logs_exports     = ["postgresql", "upgrade"]
 
   backup_retention_period = 7
   deletion_protection     = var.deletion_protection

@@ -43,7 +43,7 @@ def test_readyz_ok(client):
     assert response.json()["cache"] == "ok"
 
 
-def test_readyz_503_when_cache_down(cache, tmp_path):
+def test_readyz_degraded_when_cache_down(cache, tmp_path):
     class BrokenCache:
         def ping(self):
             raise ConnectionError("down")
@@ -65,7 +65,10 @@ def test_readyz_503_when_cache_down(cache, tmp_path):
     )
     with TestClient(app) as test_client:
         assert test_client.get("/healthz").status_code == 200  # liveness unaffected
-        assert test_client.get("/readyz").status_code == 503
+        # Redis is degradable: readiness stays 200, reported as degraded.
+        response = test_client.get("/readyz")
+        assert response.status_code == 200
+        assert response.json() == {"status": "degraded", "database": "ok", "cache": "error"}
 
 
 def test_create_and_list_items(client):
@@ -75,7 +78,8 @@ def test_create_and_list_items(client):
 
     listed = client.get("/items")
     assert listed.status_code == 200
-    assert [item["name"] for item in listed.json()] == ["widget"]
+    assert [item["name"] for item in listed.json()["items"]] == ["widget"]
+    assert listed.json()["total"] == 1
 
 
 def test_duplicate_name_conflict(client):

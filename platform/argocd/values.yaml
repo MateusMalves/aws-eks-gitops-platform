@@ -1,0 +1,12 @@
+# argo-cd chart 10.20.4 (app v3.6.4) — values only, not installed.
+configs:
+  params:
+    server.insecure: false
+server:
+  service:
+    type: ClusterIP
+repoServer:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi

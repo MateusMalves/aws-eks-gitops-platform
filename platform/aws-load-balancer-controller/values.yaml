@@ -1,0 +1,9 @@
+# aws-load-balancer-controller chart 3.7.1 — values only, not installed.
+clusterName: eks-gitops
+region: sa-east-1
+vpcId: vpc-00000000000000000 # placeholder, from Terraform output
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/eks-gitops-alb-controller

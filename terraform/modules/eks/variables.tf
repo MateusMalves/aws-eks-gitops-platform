@@ -3,8 +3,14 @@ variable "cluster_name" {
 }
 
 variable "kubernetes_version" {
-  type    = string
-  default = "1.30"
+  description = "EKS Kubernetes minor version. Default 1.36: in standard support until 2027-08 (1.30 left extended support in 2026-07). See docs/upgrade-policy.md."
+  type        = string
+  default     = "1.36"
+
+  validation {
+    condition     = can(regex("^1\\.(3[4-9]|[4-9][0-9])$", var.kubernetes_version))
+    error_message = "kubernetes_version must be 1.34 or newer (older minors are out of EKS standard support)."
+  }
 }
 
 variable "vpc_id" {
@@ -51,4 +57,10 @@ variable "app_service_account" {
   description = "Kubernetes service account name bound to the IRSA role"
   type        = string
   default     = "api"
+}
+
+variable "public_access_cidrs" {
+  description = "CIDRs allowed to reach the EKS public API endpoint. Demo default is open; production must restrict this to office/VPN ranges or disable the public endpoint."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
 }

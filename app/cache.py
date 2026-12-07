@@ -33,7 +33,19 @@ def get_cached_item(cache: CacheClient, item_id: int) -> dict[str, Any] | None:
         return None
     if raw is None:
         return None
-    return json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+        # Corrupted cache entry: invalidate it and fall back to the
+        # database instead of surfacing a 500 to the client.
+        logger.warning("corrupted cache entry for item %s; invalidating", item_id)
+        invalidate_item(cache, item_id)
+        return None
+    if not isinstance(data, dict) or data.get("id") != item_id:
+        logger.warning("unexpected cache payload for item %s; invalidating", item_id)
+        invalidate_item(cache, item_id)
+        return None
+    return data
 
 
 def cache_item(cache: CacheClient, item: dict[str, Any], ttl_seconds: int) -> None:

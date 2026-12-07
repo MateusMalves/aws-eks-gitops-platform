@@ -40,12 +40,24 @@ flowchart TB
 
 | Area | Implemented | Tested locally | Planned (needs a real account) |
 |---|---|---|---|
-| FastAPI service (`app/`) | health/readiness, items CRUD, cache-aside, structured config | 8 pytest tests, SQLite + fakeredis | Alembic migrations (demo uses `create_all`) |
-| Terraform modules | VPC public/private, EKS + node group, RDS, ElastiCache, ECR, IRSA | `fmt -check`, `validate` with `-backend=false` | `plan`/`apply`, remote state backend, OIDC thumbprint from the real cluster |
-| Kubernetes manifests | Deployment, Service, Ingress, HPA, PDB, NetworkPolicy, ConfigMap, Secret shape, Kustomize base + prod overlay | YAML parse + structural invariants (`scripts/validate_manifests.py`, also a pytest test) | `kubectl apply --dry-run=server`, ALB controller, cert-manager |
-| GitOps | Argo CD `Application` with prune/selfHeal | YAML structure only | Installing Argo CD, image updater |
-| Secrets | Placeholder Secret shape, IRSA role scoped to SSM | Test asserts no real-looking secret values committed | External Secrets Operator syncing from Secrets Manager |
-| CI | lint, format, tests, manifest validation, terraform fmt/validate, Docker build | Same commands run locally (except Docker build, no Docker here) | ECR push + tag bump on merge to main |
+| FastAPI service (`app/`) | health/readiness (PG-gated, Redis degradable), items CRUD, cache-aside with corrupted-entry invalidation, pagination, uniform errors, idempotent create, config validation | 31 pytest tests, SQLite + fakeredis, incl. failure/degradation and concurrency | — |
+| Schema | Alembic migrations (`migrations/`), entrypoint runs `upgrade head` | Migration cycle upgrade/downgrade/upgrade on SQLite | Init-container/Job migration step in-cluster |
+| Observability | JSON logs with request-id, Prometheus `/metrics` (requests, latency, cache hit/miss, DB pool), OpenTelemetry tracing (no-op without OTLP endpoint) | Metrics/error-format tests; tracing disabled-path test | Collector + dashboards/alerts in a real cluster |
+| Terraform modules | VPC public/private + flow logs, EKS 1.36 + node group + secrets encryption, RDS (IAM auth, SSL forced, log exports), ElastiCache, ECR KMS, IRSA | `fmt -check`, `validate` with `-backend=false`, Checkov 157 passed / 0 failed / 8 justified skips | `plan`/`apply`, remote state activation (`backend.tf.example`), OIDC thumbprint from the real cluster |
+| Kubernetes manifests | Deployment, Service, Ingress, HPA, PDB, NetworkPolicy, ConfigMap, Secret shape, Kustomize base + prod overlay | YAML invariants + `kustomize build` + kubeconform strict (k8s 1.36 schemas) in CI | `kubectl apply --dry-run=server` against a real cluster |
+| Platform add-ons | Pinned Helm values for ALB controller 3.7.1, Argo CD 10.20.4, External Secrets 2.15.0 (`platform/`) | Version pins read from upstream indexes; values YAML parses | Installing them (needs a cluster + IRSA roles) |
+| GitOps | Argo CD `Application` with prune/selfHeal, rollback runbook | YAML structure + compatibility checks | Installing Argo CD, image updater |
+| Secrets | Placeholder Secret shape, IRSA role scoped to SSM, credential lifecycle doc | Test asserts no real-looking secret values committed | External Secrets Operator syncing from Secrets Manager |
+| CI | SHA-pinned actions; lint, format, tests, manifest validation, compatibility, terraform fmt/validate, pip-audit, gitleaks, Checkov, Docker build + Trivy image scan | Same commands locally except Docker/Trivy/gitleaks (CI-only here) | — |
+| Image publishing | Guarded manual workflow: OIDC -> ECR, scan, immutable tag, overlay bump | YAML structure; guard prevents accidental runs | First real publish (needs AWS role + repo variables) |
+
+More detail: [architecture diagrams](docs/architecture-diagrams.md),
+[operational decisions](docs/operational-decisions.md),
+[incident runbook](docs/incident-runbook.md),
+[rollback](docs/rollback.md),
+[NetworkPolicy limits](docs/networkpolicy.md),
+[state & credentials](docs/terraform-state-and-credentials.md),
+[upgrade policy](docs/upgrade-policy.md).
 
 ## Design decisions
 
@@ -55,8 +67,10 @@ flowchart TB
 - **IRSA, not node credentials.** The pod runs under its own ServiceAccount
   bound to a dedicated IAM role (see [ADR 0002](docs/adr/0002-irsa-and-gitops.md)).
 - **Probes mean different things.** `/healthz` is liveness (no dependency
-  checks, so a Redis outage never restart-loops pods); `/readyz` checks
-  PostgreSQL and Redis and gates Service endpoints.
+  checks, so a Redis outage never restart-loops pods); `/readyz` requires
+  PostgreSQL only and gates Service endpoints. Redis is reported in the
+  readiness body as `degraded` when down, because cache-aside falls back
+  to the database — a cache outage must not drain every pod.
 - **Cache is an optimization.** Redis failures degrade reads to the
   database instead of failing requests.
 - **Cost trade-offs are explicit.** One NAT gateway, single-node Redis and
@@ -116,6 +130,6 @@ scripts/              manifest structural validation
   and External Secrets installation are unproven.
 - The EKS public API endpoint is enabled for demo convenience; production
   would restrict `public_access_cidrs` or go private-only.
-- Schema management is `create_all`, fine for a demo, not for production.
-- The NetworkPolicy models ALB ingress as the `kube-system` namespace;
-  a real cluster would scope it to the ALB security group via the CNI.
+- The NetworkPolicy models ALB ingress as the `kube-system` namespace and
+  egress as the VPC CIDR; see docs/networkpolicy.md for the
+  Security-Groups-for-Pods alternative.

@@ -21,17 +21,15 @@ resource "aws_security_group" "this" {
     security_groups = var.allowed_security_group_ids
   }
 
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
+  # No egress rules: security groups are stateful, replies to inbound
+  # connections are allowed without an open egress rule.
 
   tags = { Name = "${var.name}-redis" }
 }
 
 resource "aws_elasticache_replication_group" "this" {
+  #checkov:skip=CKV_AWS_191:At-rest encryption enabled with AWS-managed key; CMK is a documented option
+  #checkov:skip=CKV2_AWS_50:Single-node cache is a documented demo cost trade-off; prod enables failover
   replication_group_id = "${var.name}-redis"
   description          = "Cache for the demo API"
   engine               = "redis"

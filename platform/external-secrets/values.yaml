@@ -1,0 +1,7 @@
+# external-secrets chart 2.15.0 — values only, not installed.
+serviceAccount:
+  create: true
+  name: external-secrets
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::000000000000:role/eks-gitops-external-secrets
+installCRDs: true
