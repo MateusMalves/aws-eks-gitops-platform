@@ -88,24 +88,35 @@ jobs:
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Checkov (Terraform static analysis)
-        uses: bridgecrewio/checkov-action@66419f9444e2736cf7e36b4789a2a39fe93c8b92 # v12.2939.0
-        with:
-          directory: terraform
-          framework: terraform
-          quiet: true
-          soft_fail: false
+      # Pinned pip Checkov, NOT checkov-action: the action bundles its own
+      # Checkov version whose module/graph resolution diverged from local
+      # scans (CI run #4: 27 passed / 7 failed on module.rds, all false
+      # positives against values/skips already in the module). Pinning the
+      # exact version makes CI identical to the documented local command:
+      #   pip install checkov==3.4.14
+      #   checkov -d terraform --framework terraform --quiet --compact
+      # (157 passed / 0 failed / 8 justified skips at time of writing.)
+      - name: Checkov (Terraform static analysis, pinned)
+        run: |
+          pip install checkov==3.4.14
+          checkov -d terraform --framework terraform --quiet --compact
 
   docker-build:
     runs-on: ubuntu-latest
+    env:
+      # Pinned Trivy binary (checksum from the official release checksums
+      # file), NOT trivy-action: v0.28.0's action fails setup because its
+      # aquasecurity/setup-trivy@v0.2.1 dependency no longer resolves.
+      TRIVY_VERSION: 0.77.0
+      TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Build Docker image
         run: docker build -t aws-eks-gitops-platform:ci .
+      - name: Install pinned Trivy (checksum-verified)
+        run: |
+          curl -fsSL -o trivy.tar.gz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -
+          tar xzf trivy.tar.gz trivy
       - name: Trivy image scan (fail on HIGH/CRITICAL fixable)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
-        with:
-          image-ref: aws-eks-gitops-platform:ci
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
+        run: ./trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 aws-eks-gitops-platform:ci
